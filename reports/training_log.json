@@ -1,0 +1,47 @@
+{
+  "train_rows": 9076189,
+  "valid_rows": 1790746,
+  "validation_auc": {
+    "baseline": 0.663330955941055,
+    "logistic": 0.7004141053096735,
+    "lightgbm": 0.7041505370953949
+  },
+  "tuning": [
+    {
+      "num_leaves": 63,
+      "min_data_in_leaf": 500,
+      "trees": 104,
+      "valid_auc": 0.7025448770524721
+    },
+    {
+      "num_leaves": 127,
+      "min_data_in_leaf": 1000,
+      "trees": 105,
+      "valid_auc": 0.7032219830658856
+    },
+    {
+      "num_leaves": 255,
+      "min_data_in_leaf": 2000,
+      "trees": 86,
+      "valid_auc": 0.7030484947290007
+    },
+    {
+      "num_leaves": 63,
+      "min_data_in_leaf": 2000,
+      "lambda_l2": 20,
+      "trees": 130,
+      "valid_auc": 0.7042272198416911
+    }
+  ],
+  "best_params": {
+    "num_leaves": 63,
+    "min_data_in_leaf": 2000,
+    "lambda_l2": 20
+  },
+  "trees": 318,
+  "thresholds": {
+    "baseline": 0.2100743399649724,
+    "logistic": 0.24472081187391143,
+    "lightgbm": 0.23073186451625957
+  }
+}

@@ -1,0 +1,310 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>US Flight Delay Prediction</title>
+<style>
+:root {
+  color-scheme: light;
+  --page: #f9f9f9; --surface: #ffffff; --ink: #191919; --muted: #666666;
+  --grid: #e7e7e7; --axis: #c2c2c2; --border: rgba(11,11,11,.10);
+  --s1: #257de0; --s2: #f47230; --s3: #00b894; --quiet: #9dc8f7;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    color-scheme: dark;
+    --page: #0b0b0b; --surface: #191919; --ink: #efefef; --muted: #9c9c9c;
+    --grid: #303030; --axis: #474747; --border: rgba(255,255,255,.10);
+    --s1: #338ced; --s2: #e76624; --s3: #00a888; --quiet: #0f4a96;
+  }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--page); color: var(--ink);
+  font: 15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }
+main { max-width: 1180px; margin: 0 auto; padding: 32px 20px 64px; }
+h1 { font-size: 28px; line-height: 1.2; margin: 0 0 8px; }
+h2 { font-size: 21px; margin: 44px 0 4px; }
+h3 { font-size: 15px; margin: 0; }
+p { margin: 0; max-width: 72ch; }
+.muted, .card p { color: var(--muted); }
+.card p { font-size: 13px; margin-bottom: 10px; }
+.filters { display: flex; align-items: center; gap: 10px; margin: 16px 0; }
+select { font: inherit; color: var(--ink); background: var(--surface);
+  border: 1px solid var(--axis); border-radius: 6px; padding: 6px 10px; }
+.grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; margin-top: 16px; }
+.wide { grid-column: 1 / -1; }
+.card { background: var(--surface); border: 1px solid var(--border); border-radius: 10px;
+  padding: 18px; min-width: 0; }
+.tiles { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px; }
+.tile b { display: block; font-size: 28px; font-weight: 600; line-height: 1.25; }
+.tile span { color: var(--muted); font-size: 13px; }
+svg { display: block; width: 100%; height: auto; overflow: visible; }
+svg text { fill: var(--muted); font-size: 12px; }
+svg text.val { fill: var(--ink); }
+.hit { fill: transparent; }
+.hit:focus-visible { outline: 2px solid var(--ink); }
+.legend { display: flex; flex-wrap: wrap; gap: 4px 16px; font-size: 13px; color: var(--muted); margin-bottom: 6px; }
+.legend i { display: inline-block; width: 14px; height: 4px; border-radius: 2px; margin-right: 6px; vertical-align: middle; }
+details { margin-top: 10px; font-size: 13px; }
+summary { cursor: pointer; color: var(--muted); }
+.scroll { overflow-x: auto; max-height: 320px; }
+table { border-collapse: collapse; width: 100%; font-size: 13px; font-variant-numeric: tabular-nums; }
+th, td { text-align: right; padding: 6px 10px; border-bottom: 1px solid var(--grid); white-space: nowrap; }
+th:first-child, td:first-child { text-align: left; }
+th { color: var(--muted); font-weight: 500; }
+input[type=range] { width: 100%; accent-color: var(--s1); }
+.tiles.small { margin-top: 12px; }
+.tiles.small b { font-size: 22px; }
+#tip { position: fixed; pointer-events: none; background: var(--ink); color: var(--page); padding: 6px 10px;
+  border-radius: 6px; font-size: 13px; line-height: 1.4; opacity: 0; z-index: 9; white-space: pre-line; max-width: 260px; }
+ul { padding-left: 20px; max-width: 76ch; }
+li { margin: 6px 0; }
+@media (max-width: 800px) {
+  .grid { grid-template-columns: minmax(0, 1fr); }
+  .tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+</style>
+</head>
+<body>
+<main>
+<h1>Will my flight be late?</h1>
+<p class="muted" id="intro"></p>
+
+<h2>Delay patterns</h2>
+<p class="muted">A flight counts as late when it reaches the gate 15 or more minutes after schedule.</p>
+<div class="filters"><label for="airline">Airline</label><select id="airline"></select></div>
+<div class="tiles" id="tiles"></div>
+<div class="grid">
+  <section class="card wide"><h3>Late arrivals by month</h3><p>Share of arriving flights that were late</p>
+    <div class="legend" id="monthLegend"></div><div id="month"></div></section>
+  <section class="card"><h3>Late arrivals by departure hour</h3><p>Scheduled local departure time. Hours with under 200 flights are left out</p><div id="hour"></div></section>
+  <section class="card"><h3>Late arrivals by weekday and hour</h3><p id="heatNote"></p><div id="heat"></div></section>
+  <section class="card"><h3>Late arrivals by airline</h3><p>All dates. The chosen airline is highlighted</p><div id="carrier"></div></section>
+  <section class="card"><h3>Late arrivals by origin airport</h3><p>From the 30 busiest airports, the 17 with the highest late rate</p><div id="airport"></div></section>
+</div>
+
+<h2>Model results</h2>
+<p class="muted" id="modelIntro"></p>
+<div class="grid">
+  <section class="card wide"><h3>Models compared on the test months</h3><p>Precision, recall and F1 use each model's threshold, chosen on the validation months</p>
+    <div class="scroll"><table id="models"></table></div></section>
+  <section class="card"><h3>Does higher predicted risk mean more delays?</h3><p>Test flights in ten equal groups, from lowest to highest predicted risk</p>
+    <div class="legend"><span><i style="background:var(--s1)"></i>Actual late rate</span><span><i style="background:var(--s2)"></i>Mean predicted risk</span></div><div id="decile"></div></section>
+  <section class="card"><h3>ROC curve</h3><p>Further towards the top left is better. The dashed line is random guessing</p>
+    <div class="legend" id="rocLegend"></div><div id="roc"></div></section>
+  <section class="card"><h3>Pick an alert threshold</h3><p>Flag a flight when its predicted risk is at or above the threshold (LightGBM)</p>
+    <label for="threshold">Threshold: <b id="thresholdValue"></b></label>
+    <input type="range" id="threshold" step="1"><div class="tiles small" id="thresholdTiles"></div></section>
+  <section class="card"><h3>What the model relies on</h3><p>Mean absolute SHAP value, the average push on a prediction in log-odds</p><div id="importance"></div></section>
+  <section class="card wide"><h3>How much would weather help?</h3><p id="weatherNote"></p><div class="scroll"><table id="weather"></table></div></section>
+</div>
+
+<h2>Limits</h2>
+<ul class="muted" id="limits"></ul>
+<p class="muted" style="margin-top:24px">Sources: US Bureau of Transportation Statistics on-time performance, Open-Meteo historical weather, OurAirports.</p>
+</main>
+<div id="tip" role="status"></div>
+<script id="data" type="application/json">__DATA__</script>
+<script>
+const D = JSON.parse(document.getElementById('data').textContent);
+const $ = id => document.getElementById(id);
+const pct = (v, d = 1) => (100 * v).toFixed(d) + '%';
+const num = v => Math.round(v).toLocaleString('en-US');
+const esc = s => String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const DAYS = ['Mon','Tue','Wed','Thu','Fri','Sat','Sun'];
+const MONTHS = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+const monthName = m => MONTHS[+m.slice(5) - 1] + ' ' + m.slice(0, 4);
+const hourName = h => String(h).padStart(2, '0') + ':00';
+const NAMES = {baseline: 'Historical-rate baseline', logistic: 'Logistic regression', lightgbm: 'LightGBM'};
+const COLOR = {baseline: 'var(--s3)', logistic: 'var(--s2)', lightgbm: 'var(--s1)'};
+
+/* Tooltips: any element with data-tip, by pointer or keyboard focus */
+const tip = $('tip');
+function showTip(el, x, y) {
+  tip.textContent = el.dataset.tip; tip.style.opacity = 1;
+  const r = tip.getBoundingClientRect();
+  tip.style.left = Math.max(8, Math.min(innerWidth - r.width - 8, x + 12)) + 'px';
+  tip.style.top = (y - r.height - 12 < 8 ? y + 16 : y - r.height - 12) + 'px';
+}
+document.addEventListener('pointermove', e => {
+  const el = e.target.closest && e.target.closest('[data-tip]');
+  if (el) showTip(el, e.clientX, e.clientY); else tip.style.opacity = 0;
+});
+document.addEventListener('focusin', e => {
+  if (e.target.dataset && e.target.dataset.tip) { const r = e.target.getBoundingClientRect(); showTip(e.target, r.right, r.top); }
+});
+document.addEventListener('focusout', () => { tip.style.opacity = 0; });
+
+const hit = (x, y, w, h, text) =>
+  `<rect class="hit" tabindex="0" x="${x}" y="${y}" width="${w}" height="${h}" data-tip="${esc(text)}" aria-label="${esc(text)}"/>`;
+const svg = (w, h, body, label) => `<svg viewBox="0 0 ${w} ${h}" role="group" aria-label="${esc(label)}">${body}</svg>`;
+function table(head, rows) {
+  return `<details><summary>View as table</summary><div class="scroll"><table><tr>${head.map(h => `<th>${esc(h)}</th>`).join('')}</tr>` +
+    rows.map(r => `<tr>${r.map(c => `<td>${esc(c)}</td>`).join('')}</tr>`).join('') + '</table></div></details>';
+}
+function niceMax(v) { const step = v > .4 ? .1 : .05; return {max: Math.ceil(v / step - 1e-9) * step, step: v > .4 ? .2 : v > .2 ? .1 : .05}; }
+function yGrid(max, step, x0, x1, y) {
+  let out = '';
+  for (let t = 0; t <= max + 1e-9; t += step)
+    out += `<line x1="${x0}" x2="${x1}" y1="${y(t)}" y2="${y(t)}" stroke="var(--${t ? 'grid' : 'axis'})"/><text x="${x0 - 8}" y="${y(t) + 4}" text-anchor="end">${pct(t, 0)}</text>`;
+  return out;
+}
+const column = (x, y, w, h, fill) => { const r = Math.min(4, h, w / 2);
+  return `<path fill="${fill}" d="M${x},${y + h}v${-(h - r)}q0,${-r} ${r},${-r}h${w - 2 * r}q${r},0 ${r},${r}v${h - r}z"/>`; };
+const bar = (x, y, w, h, fill) => { const r = Math.min(4, w, h / 2);
+  return `<path fill="${fill}" d="M${x},${y}h${w - r}q${r},0 ${r},${r}v${h - 2 * r}q0,${r} ${-r},${r}h${-(w - r)}z"/>`; };
+
+/* Sum [scheduled, cancelled, arrived, late] by one key */
+function total(rows, key, code, first) {
+  const out = new Map();
+  for (const r of rows) {
+    if (code && r[0] !== code) continue;
+    const k = key(r), c = out.get(k) || [0, 0, 0, 0];
+    for (let i = 0; i < 4; i++) c[i] += r[first + i];
+    out.set(k, c);
+  }
+  return out;
+}
+const rate = c => c && c[2] ? c[3] / c[2] : null;
+
+function drawBars(id, rows, highlight, label) {
+  const W = 540, L = Math.max(90, 14 + 6.3 * Math.max(...rows.map(r => r.name.length))), step = 25, H = rows.length * step + 4, max = Math.max(...rows.map(r => r.v));
+  let body = '';
+  rows.forEach((r, i) => {
+    const y = i * step + 4, w = Math.max(2, r.v / max * (W - L - 60));
+    body += `<text x="${L - 10}" y="${y + 13}" text-anchor="end">${esc(r.name)}</text>` +
+      bar(L, y, w, 17, !highlight || r.key === highlight ? 'var(--s1)' : 'var(--quiet)') +
+      `<text class="val" x="${L + w + 8}" y="${y + 13}">${r.text}</text>` + hit(0, y - 4, W, step, r.tip);
+  });
+  $(id).innerHTML = svg(W, H, body, label) + table(['Name', ...rows[0].cols], rows.map(r => [r.name, ...r.cells]));
+}
+
+const RAMP = matchMedia('(prefers-color-scheme: dark)').matches
+  ? ['#0e3d7e','#0f4a96','#1757ac','#1b64be','#2370cd','#338ced','#6aabf1','#9dc8f7','#cce3fd']
+  : ['#cce3fd','#b6d5f8','#9dc8f7','#6aabf1','#338ced','#2370cd','#1b64be','#0f4a96','#0e3d7e'];
+
+function drawPatterns() {
+  const code = $('airline').value, name = code ? D.airlines[code] : 'All airlines';
+  const months = total(D.byMonth, r => r[1], code, 2), network = total(D.byMonth, r => r[1], '', 2);
+  const hours = total(D.byHour, r => r[2], code, 3), cells = total(D.byHour, r => r[1] * 24 + r[2], code, 3);
+  const all = [...months.values()].reduce((a, c) => a.map((v, i) => v + c[i]), [0, 0, 0, 0]);
+  const goodHours = [...hours].filter(([, c]) => c[2] >= 200).sort((a, b) => a[0] - b[0]);
+  const byRate = [...goodHours].sort((a, b) => rate(a[1]) - rate(b[1]));
+  const [low, high] = [byRate[0], byRate[byRate.length - 1]];
+  $('tiles').innerHTML = [
+    [num(all[0]), 'Scheduled flights'], [pct(rate(all)), 'Arrived late'], [pct(all[1] / all[0]), 'Cancelled'],
+    [`${hourName(low[0])}`, `Least delayed departure hour (${pct(rate(low[1]), 0)} late; worst is ${hourName(high[0])} at ${pct(rate(high[1]), 0)})`],
+  ].map(([v, l]) => `<div class="card tile"><b>${v}</b><span>${l}</span></div>`).join('');
+
+  { /* month lines */
+    const keys = [...network.keys()].sort(), W = innerWidth > 800 ? 1100 : 540, every = W > 800 ? 3 : 6, H = 270, L = 44, R = 12, B = 28, T = 10;
+    const lines = code ? [['All airlines', network, 'var(--s2)'], [name, months, 'var(--s1)']] : [[name, months, 'var(--s1)']];
+    const {max, step} = niceMax(Math.max(...lines.flatMap(l => keys.map(k => rate(l[1].get(k)) || 0))));
+    const x = i => L + i * (W - L - R) / (keys.length - 1), y = v => T + (1 - v / max) * (H - T - B);
+    let body = yGrid(max, step, L, W - R, y);
+    keys.forEach((k, i) => { if (i % every === 0) body += `<text x="${x(i)}" y="${H - 6}" text-anchor="${i ? 'middle' : 'start'}">${monthName(k)}</text>`; });
+    for (const [, map, color] of lines) {
+      let path = '', pen = false;
+      keys.forEach((k, i) => { const v = rate(map.get(k)); if (v == null) { pen = false; return; } path += `${pen ? 'L' : 'M'}${x(i)},${y(v)}`; pen = true; });
+      body += `<path d="${path}" fill="none" stroke="${color}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>`;
+      keys.forEach((k, i) => { const v = rate(map.get(k)); if (v != null) body += `<circle cx="${x(i)}" cy="${y(v)}" r="4" fill="${color}" stroke="var(--surface)" stroke-width="2"/>`; });
+    }
+    const bw = x(1) - x(0);
+    keys.forEach((k, i) => { body += hit(x(i) - bw / 2, 0, bw, H, monthName(k) + '\n' + lines.map(l => { const v = rate(l[1].get(k)); return `${l[0]}: ${v == null ? 'no flights' : pct(v) + ' late'}`; }).join('\n')); });
+    $('monthLegend').innerHTML = lines.length > 1 ? lines.map(l => `<span><i style="background:${l[2]}"></i>${esc(l[0])}</span>`).join('') : '';
+    $('month').innerHTML = svg(W, H, body, 'Late arrival rate by month') +
+      table(['Month', ...lines.map(l => l[0])], keys.map(k => [monthName(k), ...lines.map(l => { const v = rate(l[1].get(k)); return v == null ? '-' : pct(v); })]));
+  }
+  { /* hour columns */
+    const W = 540, H = 270, L = 40, B = 28, T = 10, {max, step} = niceMax(Math.max(...goodHours.map(h => rate(h[1]))));
+    const slot = (W - L) / 24, y = v => T + (1 - v / max) * (H - T - B);
+    let body = yGrid(max, step, L, W, y);
+    for (let h = 0; h < 24; h += 3) body += `<text x="${L + slot * (h + .5)}" y="${H - 6}" text-anchor="middle">${hourName(h)}</text>`;
+    for (const [h, c] of goodHours) body += column(L + slot * h + 3, y(rate(c)), slot - 6, y(0) - y(rate(c)), 'var(--s1)') +
+      hit(L + slot * h, T, slot, H - T - B, `${hourName(h)} departures\n${pct(rate(c))} late\n${num(c[2])} arrivals`);
+    $('hour').innerHTML = svg(W, H, body, 'Late arrival rate by departure hour') + table(['Hour', 'Late', 'Arrivals'], goodHours.map(([h, c]) => [hourName(h), pct(rate(c)), num(c[2])]));
+  }
+  { /* heatmap */
+    const shown = [...cells].filter(([, c]) => c[2] >= 50), vals = shown.map(([, c]) => rate(c)).sort((a, b) => a - b);
+    const lo = vals[Math.floor(vals.length * .02)], hi = vals[Math.floor(vals.length * .98)];
+    const W = 540, L = 40, slot = (W - L) / 24, ch = 32, map = new Map(shown);
+    let body = '';
+    DAYS.forEach((d, i) => { body += `<text x="${L - 8}" y="${i * ch + 20}" text-anchor="end">${d}</text>`;
+      for (let h = 0; h < 24; h++) { const c = map.get(i * 24 + h); if (!c) continue;
+        const t = Math.max(0, Math.min(1, (rate(c) - lo) / (hi - lo || 1)));
+        body += `<rect x="${L + h * slot + 1}" y="${i * ch + 1}" width="${slot - 2}" height="${ch - 2}" rx="2" fill="${RAMP[Math.round(t * 8)]}"/>` +
+          hit(L + h * slot, i * ch, slot, ch, `${d} ${hourName(h)}\n${pct(rate(c))} late\n${num(c[2])} arrivals`); } });
+    for (let h = 0; h < 24; h += 3) body += `<text x="${L + slot * (h + .5)}" y="${7 * ch + 18}" text-anchor="middle">${hourName(h)}</text>`;
+    RAMP.forEach((c, i) => { body += `<rect x="${L + 44 + i * 18}" y="${7 * ch + 34}" width="18" height="8" fill="${c}"/>`; });
+    body += `<text x="${L + 36}" y="${7 * ch + 42}" text-anchor="end">${pct(lo, 0)}</text><text x="${L + 214}" y="${7 * ch + 42}">${pct(hi, 0)}</text>`;
+    $('heatNote').textContent = 'Stronger contrast with the background means more late flights. Cells with under 50 flights are blank';
+    $('heat').innerHTML = svg(W, 7 * ch + 46, body, 'Late arrival rate by weekday and hour') +
+      table(['Hour', ...DAYS], [...Array(24).keys()].map(h => [hourName(h), ...DAYS.map((_, i) => { const c = map.get(i * 24 + h); return c ? pct(rate(c)) : '-'; })]));
+  }
+  const barRow = names => ([k, c]) => ({key: k, name: names[k], v: rate(c), text: pct(rate(c)), cols: ['Late', 'Arrivals', 'Cancelled'],
+    cells: [pct(rate(c)), num(c[2]), pct(c[1] / c[0])], tip: `${names[k]}\n${pct(rate(c))} late\n${num(c[2])} arrivals\n${pct(c[1] / c[0])} cancelled`});
+  const carriers = [...total(D.byMonth, r => r[0], '', 2)].filter(([, c]) => c[2]).sort((a, b) => rate(b[1]) - rate(a[1]));
+  drawBars('carrier', carriers.map(barRow(D.airlines)), code, 'Late arrival rate by airline');
+  const labels = Object.fromEntries(Object.entries(D.airports).map(([k, v]) => [k, `${v} (${k})`]));
+  const airports = [...total(D.byAirport, r => r[1], code, 2)].filter(([, c]) => c[2] >= 200).sort((a, b) => rate(b[1]) - rate(a[1])).slice(0, 17);
+  if (airports.length) drawBars('airport', airports.map(barRow(labels)), '', 'Late arrival rate by origin airport');
+  else $('airport').innerHTML = '<p>This airline has too few flights from these airports.</p>';
+}
+
+function drawModel() {
+  const M = D.metrics, m = M.models, best = m.lightgbm, S = D.summary;
+  const day = s => { const [y, mo, d] = s.split('-'); return `${+d} ${MONTHS[mo - 1]} ${y}`; };
+  $('intro').textContent = `Predicting, the day before departure, whether a US domestic flight will arrive 15 or more minutes late. Built on ${num(S.scheduled_flights)} scheduled flights from ${day(S.first_date)} to ${day(S.last_date)}.`;
+  $('modelIntro').textContent = `Trained on flights up to 31 Mar 2026, tuned on April to June 2026, then scored on ${num(M.test_rows)} flights from ${day(M.test_first_date)} to ${day(M.test_last_date)} that the models had never seen. ${pct(M.test_delay_rate)} of those were late.`;
+  $('models').innerHTML = '<tr><th>Model</th><th>ROC-AUC</th><th>PR-AUC</th><th>Brier (lower is better)</th><th>Threshold</th><th>Precision</th><th>Recall</th><th>F1</th></tr>' +
+    Object.keys(NAMES).map(k => `<tr><td>${NAMES[k]}</td>` + [m[k].roc_auc, m[k].pr_auc, m[k].brier].map(v => `<td>${v.toFixed(3)}</td>`).join('') +
+      `<td>${pct(m[k].threshold, 0)}</td><td>${pct(m[k].precision)}</td><td>${pct(m[k].recall)}</td><td>${m[k].f1.toFixed(3)}</td></tr>`).join('');
+  { const W = 540, H = 280, L = 40, B = 40, T = 10, rows = D.deciles, slot = (W - L) / 10;
+    const {max, step} = niceMax(Math.max(...rows.flatMap(r => [r.actual_delay_rate, r.mean_predicted]))), y = v => T + (1 - v / max) * (H - T - B);
+    let body = yGrid(max, step, L, W, y);
+    rows.forEach((r, i) => { const c = L + slot * (i + .5);
+      body += column(c - 12, y(r.actual_delay_rate), 24, y(0) - y(r.actual_delay_rate), 'var(--s1)') +
+        `<circle cx="${c}" cy="${y(r.mean_predicted)}" r="5" fill="var(--s2)" stroke="var(--surface)" stroke-width="2"/><text x="${c}" y="${H - 22}" text-anchor="middle">${i + 1}</text>` +
+        hit(L + slot * i, T, slot, H - T - B, `Risk group ${i + 1}\nActual: ${pct(r.actual_delay_rate)} late\nPredicted: ${pct(r.mean_predicted)}`); });
+    body += `<text x="${(L + W) / 2}" y="${H - 4}" text-anchor="middle">Risk group (10 = highest predicted risk)</text>`;
+    $('decile').innerHTML = svg(W, H, body, 'Actual and predicted late rate by risk group') +
+      table(['Risk group', 'Flights', 'Predicted', 'Actual'], rows.map(r => [r.decile, num(r.flights), pct(r.mean_predicted), pct(r.actual_delay_rate)])); }
+  { const W = 540, H = 300, L = 40, B = 40, T = 10, x = v => L + v * (W - L - 10), y = v => T + (1 - v) * (H - T - B), roc = D.curves.roc;
+    let body = yGrid(1, .25, L, W - 10, y) + `<line x1="${x(0)}" y1="${y(0)}" x2="${x(1)}" y2="${y(1)}" stroke="var(--muted)" stroke-width="1.5" stroke-dasharray="6 4"/>`;
+    [0, .25, .5, .75, 1].forEach(t => { body += `<text x="${x(t)}" y="${H - 22}" text-anchor="middle">${pct(t, 0)}</text>`; });
+    for (const k in NAMES) body += `<path d="M${roc[k].map(p => `${x(p[0])},${y(p[1])}`).join('L')}" fill="none" stroke="${COLOR[k]}" stroke-width="2" stroke-linejoin="round"/>`;
+    body += `<text x="${(L + W) / 2}" y="${H - 4}" text-anchor="middle">On-time flights wrongly flagged (vertical: late flights caught)</text>`;
+    const picks = roc.lightgbm.map((_, i) => i).filter(i => i % 5 === 0), w = x(.05) - x(0);
+    picks.forEach(i => { body += hit(x(i / 100) - w / 2, T, w, H - T - B, `${i}% of on-time flights flagged\nLate flights caught\n` + Object.keys(NAMES).map(k => `${NAMES[k]}: ${pct(roc[k][i][1], 0)}`).join('\n')); });
+    $('rocLegend').innerHTML = Object.keys(NAMES).map(k => `<span><i style="background:${COLOR[k]}"></i>${NAMES[k]} (area ${m[k].roc_auc.toFixed(3)})</span>`).join('');
+    $('roc').innerHTML = svg(W, H, body, 'ROC curves for three models') + table(['On-time flagged', ...Object.values(NAMES)], picks.map(i => [i + '%', ...Object.keys(NAMES).map(k => pct(roc[k][i][1]))])); }
+  const T = D.curves.thresholds, slider = $('threshold');
+  slider.max = T.length - 1;
+  slider.value = T.reduce((b, t, i) => Math.abs(t.threshold - best.threshold) < Math.abs(T[b].threshold - best.threshold) ? i : b, 0);
+  const show = () => { const t = T[slider.value], n = t.tp + t.fp + t.tn + t.fn;
+    $('thresholdValue').textContent = pct(t.threshold, 0);
+    slider.setAttribute('aria-valuetext', pct(t.threshold, 0));
+    $('thresholdTiles').innerHTML = [[pct((t.tp + t.fp) / n), 'of flights flagged'], [pct(t.precision), 'of flagged flights were late (precision)'], [pct(t.recall), 'of late flights caught (recall)'], [t.f1.toFixed(3), 'F1 score']]
+      .map(([v, l]) => `<div class="tile"><b>${v}</b><span>${l}</span></div>`).join(''); };
+  slider.oninput = show; show();
+  drawBars('importance', D.importance.map(([n, v]) => ({key: n, name: n, v, text: v.toFixed(3), cols: ['Mean |SHAP|'], cells: [v.toFixed(4)], tip: `${n}\n${v.toFixed(4)}`})), '', 'Feature importance');
+  const w = M.weather_experiment;
+  $('weatherNote').textContent = `LightGBM on ${num(w.test_rows)} test flights between the 50 busiest airports, with and without weather. This uses the weather that actually happened, so it is a best case: a real day-ahead forecast would help less.`;
+  $('weather').innerHTML = `<tr><th>Inputs</th><th>ROC-AUC</th><th>PR-AUC</th></tr><tr><td>Schedule and delay history</td><td>${w.without_weather_roc_auc.toFixed(3)}</td><td>${w.without_weather_pr_auc.toFixed(3)}</td></tr><tr><td>Plus observed weather</td><td>${w.with_weather_roc_auc.toFixed(3)}</td><td>${w.with_weather_pr_auc.toFixed(3)}</td></tr>`;
+  $('limits').innerHTML = [
+    'Most of what makes a flight late (storms, a late incoming aircraft, crew problems) is not known the day before, which caps how accurate any such model can be.',
+    `Cancelled (${num(S.cancelled)}) and diverted (${num(S.diverted)}) flights are not predicted. They have no arrival delay to learn from.`,
+    'Delay history uses flights up to two days before departure. An airline has that data live, but the public files used here are published weeks later.',
+    'The test covers July to September only, so winter performance is not measured.',
+  ].map(t => `<li>${t}</li>`).join('');
+}
+
+$('airline').innerHTML = '<option value="">All airlines</option>' + Object.entries(D.airlines).sort((a, b) => a[1].localeCompare(b[1])).map(([k, v]) => `<option value="${k}">${esc(v)}</option>`).join('');
+$('airline').onchange = drawPatterns;
+matchMedia('(prefers-color-scheme: dark)').onchange = () => location.reload();
+matchMedia('(max-width: 800px)').onchange = drawPatterns;
+drawPatterns(); drawModel();
+</script>
+</body>
+</html>

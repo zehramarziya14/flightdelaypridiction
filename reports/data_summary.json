@@ -1,0 +1,15 @@
+{
+  "raw_rows": 14082099,
+  "scheduled_flights": 14082095,
+  "removed_incomplete_or_duplicate": 4,
+  "cancelled": 224727,
+  "diverted": 40149,
+  "labelled_flights": 13817218,
+  "missing_label_other": 1,
+  "delay_rate": 0.21981653571128845,
+  "first_date": "2024-10-01",
+  "last_date": "2026-09-30",
+  "airlines": 15,
+  "airports": 363,
+  "routes": 7504
+}
